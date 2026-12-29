@@ -15,6 +15,7 @@ import (
 	"github.com/senthilkmm/chirpy/internal/database"
 	"github.com/joho/godotenv"
 	"github.com/google/uuid"
+	"sort"
 	"time"
 )
 
@@ -454,14 +455,32 @@ func (cfg *apiConfig) chirpHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) getChirpsHandler(w http.ResponseWriter, r *http.Request) {
-	dbChirps, err := cfg.dbQueries.GetChirps(r.Context())
-	if err != nil {
-		log.Println("Error getting chirps:", err)
-		respondWithError(w, 500, "error getting chirps")
-		return
+	var dbChirps []database.Chirp
+	var err error
+
+	authorIDStr := r.URL.Query().Get("author_id")
+	if authorIDStr != "" {
+		authorID, err := uuid.Parse(authorIDStr)
+		if err != nil {
+			respondWithError(w, http.StatusBadRequest, "invalid author_id")
+			return
+		}
+
+		dbChirps, err = cfg.dbQueries.GetChirpsByUserID(r.Context(), authorID)
+		if err != nil {
+			respondWithError(w, http.StatusInternalServerError, "error getting chirps")
+			return
+		}
+	} else {
+		dbChirps, err = cfg.dbQueries.GetChirps(r.Context())
+		if err != nil {
+			log.Println("Error getting chirps:", err)
+			respondWithError(w, 500, "error getting chirps")
+			return
+		}
 	}
 
-	var chirps []Chirp
+	chirps := []Chirp{}
 	for _, dbChirp := range dbChirps {
 		chirp := Chirp{
 			ID:             dbChirp.ID,
@@ -471,6 +490,15 @@ func (cfg *apiConfig) getChirpsHandler(w http.ResponseWriter, r *http.Request) {
 			UserID:         dbChirp.UserID,
 		}
 		chirps = append(chirps, chirp)
+	}
+
+	sortBy := r.URL.Query().Get("sort")
+	if sortBy != "" {
+		if sortBy == "desc" {
+			sort.Slice(chirps, func(i, j int) bool { 
+				return chirps[i].CreatedAt.After(chirps[j].CreatedAt)
+			})
+		}
 	}
 
 	respondWithJson(w, 200, chirps)
